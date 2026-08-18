@@ -22,8 +22,26 @@ from app.schemas.ai import (
 
 router = APIRouter()
 
+MAX_CANDIDATE_POOL = 120
 MAX_CANDIDATES = 40
 REQUEST_TIMEOUT_SECONDS = 12
+DEFAULT_RECOMMENDATION_LIMIT = 3
+MAX_RECOMMENDATION_LIMIT = 5
+
+GOAL_KEYWORDS = {
+    "stress": {"stress", "stressed", "anxious", "anxiety", "calm", "relax", "reset"},
+    "sleep": {"sleep", "bed", "bedtime", "rest", "restful", "night", "insomnia"},
+    "focus": {"focus", "clarity", "concentrate", "concentration", "work", "study"},
+    "healing": {"healing", "grief", "emotion", "emotional", "release", "self-love"},
+    "spiritual": {"spiritual", "mantra", "chant", "awareness", "compassion"},
+    "mindfulness": {"mindful", "mindfulness", "present", "presence", "breath", "breathing"},
+}
+
+LEVEL_KEYWORDS = {
+    "beginner": {"beginner", "new", "easy", "simple", "gentle"},
+    "intermediate": {"intermediate"},
+    "advanced": {"advanced", "experienced"},
+}
 
 
 def get_db():
@@ -50,6 +68,83 @@ def duration_matches_preference(preference: str, seconds: int) -> bool:
     if preference == "long":
         return seconds > 1200
     return True
+
+
+def clamp_limit(value: int | None) -> int:
+    """Keep recommendation counts within UI-supported bounds."""
+    if value is None:
+        return DEFAULT_RECOMMENDATION_LIMIT
+    return min(MAX_RECOMMENDATION_LIMIT, max(1, int(value)))
+
+
+def default_intent(limit: int) -> dict:
+    """Return a neutral intent shape used by both AI and fallback parsing."""
+    return {
+        "count": clamp_limit(limit),
+        "duration_min_minutes": 0,
+        "duration_max_minutes": 0,
+        "goal": "",
+        "level": "",
+        "exclude_recent": False,
+        "notes": "",
+    }
+
+
+def parse_intent_locally(user_query: str, limit: int) -> dict:
+    """Extract common recommendation constraints without an LLM."""
+    intent = default_intent(limit)
+    normalized_query = user_query.lower()
+
+    count_match = re.search(
+        r"\b(?:top|best)\s*(\d+)\b|\b(\d+)\s*(?:meditations|practices|recommendations)\b",
+        normalized_query,
+    )
+    if count_match:
+        intent["count"] = clamp_limit(int(count_match.group(1) or count_match.group(2)))
+    elif re.search(r"\b(one|single)\b", normalized_query):
+        intent["count"] = 1
+    elif re.search(r"\b(two|couple)\b", normalized_query):
+        intent["count"] = 2
+    elif re.search(r"\b(few|several|some)\b", normalized_query):
+        intent["count"] = min(3, clamp_limit(limit))
+
+    max_duration_match = re.search(
+        r"\b(?:under|less than|below|up to|max|maximum|within)\s*(\d{1,3})\s*(?:min|mins|minutes)?\b",
+        normalized_query,
+    )
+    if max_duration_match:
+        intent["duration_max_minutes"] = int(max_duration_match.group(1))
+    elif re.search(r"\b(short|small|quick|brief|mini|few minutes)\b", normalized_query):
+        intent["duration_max_minutes"] = 10
+
+    exact_duration_match = re.search(
+        r"\b(?:have|got|around|about|for)?\s*(\d{1,3})\s*(?:min|mins|minutes)\b",
+        normalized_query,
+    )
+    if exact_duration_match and not intent["duration_max_minutes"]:
+        intent["duration_max_minutes"] = int(exact_duration_match.group(1))
+
+    if re.search(r"\b(medium|10-20|10 to 20)\b", normalized_query):
+        intent["duration_min_minutes"] = 10
+        intent["duration_max_minutes"] = 20
+    if re.search(r"\b(long|longer|deep|spacious)\b", normalized_query):
+        intent["duration_min_minutes"] = max(intent["duration_min_minutes"], 20)
+
+    words = set(re.split(r"[^a-z0-9]+", normalized_query))
+    for goal, keywords in GOAL_KEYWORDS.items():
+        if words & keywords:
+            intent["goal"] = goal
+            break
+
+    for level, keywords in LEVEL_KEYWORDS.items():
+        if words & keywords:
+            intent["level"] = level
+            break
+
+    intent["exclude_recent"] = bool(
+        re.search(r"\b(new|not recent|not recently|haven't done|have not done|different)\b", normalized_query)
+    )
+    return intent
 
 
 def meditation_text(meditation: Meditation) -> str:
@@ -125,9 +220,10 @@ def deterministic_recommendations(
     meditations: list[Meditation],
     user_query: str,
     context: dict,
-    limit: int,
+    intent: dict,
 ) -> list[AIRecommendedMeditation]:
     """Rank meditations locally when AI is unavailable or returns invalid data."""
+    limit = clamp_limit(intent.get("count"))
     query_terms = {
         term
         for term in re.split(r"[^a-z0-9]+", user_query.lower())
@@ -189,6 +285,80 @@ def deterministic_recommendations(
     ]
 
 
+def normalize_ai_intent(raw_intent: dict, fallback_intent: dict) -> dict:
+    """Validate and clamp intent fields returned by AI."""
+    intent = default_intent(fallback_intent.get("count", DEFAULT_RECOMMENDATION_LIMIT))
+    intent["count"] = clamp_limit(raw_intent.get("count") or fallback_intent.get("count"))
+    for key in ("duration_min_minutes", "duration_max_minutes"):
+        value = raw_intent.get(key)
+        if isinstance(value, int | float) and value > 0:
+            intent[key] = min(180, int(value))
+        else:
+            intent[key] = int(fallback_intent.get(key) or 0)
+    if intent["duration_max_minutes"] and intent["duration_min_minutes"] > intent["duration_max_minutes"]:
+        intent["duration_min_minutes"] = 0
+
+    goal = str(raw_intent.get("goal") or fallback_intent.get("goal") or "").lower()
+    if goal in GOAL_KEYWORDS:
+        intent["goal"] = goal
+
+    level = str(raw_intent.get("level") or fallback_intent.get("level") or "").lower()
+    if level in LEVEL_KEYWORDS:
+        intent["level"] = level
+
+    intent["exclude_recent"] = bool(
+        raw_intent.get("exclude_recent") or fallback_intent.get("exclude_recent")
+    )
+    intent["notes"] = str(raw_intent.get("notes") or "")[:160]
+    return intent
+
+
+def intent_matches_meditation(meditation: Meditation, intent: dict) -> bool:
+    """Check non-duration soft filters such as goal and level."""
+    text = meditation_text(meditation)
+    goal = intent.get("goal")
+    if goal and not any(keyword in text for keyword in GOAL_KEYWORDS.get(goal, set())):
+        return False
+
+    level = intent.get("level")
+    if level and meditation.level.lower() not in {level, "all levels"}:
+        return False
+    return True
+
+
+def filter_candidates(
+    meditations: list[Meditation],
+    intent: dict,
+    context: dict,
+) -> list[Meditation]:
+    """Apply concrete constraints before ranking."""
+    filtered = meditations
+    min_minutes = int(intent.get("duration_min_minutes") or 0)
+    max_minutes = int(intent.get("duration_max_minutes") or 0)
+
+    if min_minutes:
+        filtered = [
+            item for item in filtered if item.duration_sec >= min_minutes * 60
+        ]
+    if max_minutes:
+        filtered = [
+            item for item in filtered if item.duration_sec <= max_minutes * 60
+        ]
+    if intent.get("exclude_recent"):
+        filtered = [
+            item for item in filtered if item.id not in context["recent_ids"]
+        ]
+
+    soft_filtered = [
+        item for item in filtered if intent_matches_meditation(item, intent)
+    ]
+    if soft_filtered:
+        return soft_filtered
+    if filtered:
+        return filtered
+    return meditations
+
+
 def serialize_candidate(meditation: Meditation) -> dict:
     return {
         "id": meditation.id,
@@ -207,6 +377,7 @@ def build_ai_prompt(
     payload: AIRecommendationRequest,
     candidates: list[Meditation],
     context: dict,
+    intent: dict,
 ) -> str:
     preference = context["preference"]
     preferences = {}
@@ -224,12 +395,14 @@ def build_ai_prompt(
             "rules": [
                 "Choose only candidate IDs.",
                 "Do not invent meditations.",
+                "Treat parsed_intent duration and level as hard constraints because the candidate list has already been filtered.",
                 "Do not diagnose the user.",
                 "Do not make medical or therapeutic claims.",
                 "Keep each reason warm, practical, and under 120 characters.",
             ],
             "user_request": payload.query,
-            "limit": payload.limit,
+            "limit": clamp_limit(intent.get("count")),
+            "parsed_intent": intent,
             "user_preferences": preferences,
             "favorite_ids": sorted(context["favorite_ids"]),
             "completed_ids": sorted(context["completed_ids"]),
@@ -238,6 +411,97 @@ def build_ai_prompt(
         },
         ensure_ascii=True,
     )
+
+
+def build_intent_prompt(payload: AIRecommendationRequest) -> str:
+    return json.dumps(
+        {
+            "task": "Extract structured recommendation intent. Do not recommend content.",
+            "rules": [
+                "Map short, small, quick, brief, or few minutes to duration_max_minutes=10 unless an exact duration is given.",
+                "Map one/single to count=1, couple/two to count=2, few/several/some to count=3.",
+                "For 'under N minutes' or 'less than N minutes', set duration_max_minutes=N.",
+                "Use empty strings when goal or level is not clear.",
+                "Goals must be one of stress, sleep, focus, healing, spiritual, mindfulness, or empty.",
+                "Levels must be one of beginner, intermediate, advanced, or empty.",
+            ],
+            "default_count": payload.limit,
+            "user_request": payload.query,
+        },
+        ensure_ascii=True,
+    )
+
+
+def request_openai_json(schema_name: str, schema: dict, system_content: str, user_content: str) -> dict:
+    """Call OpenAI Responses API and parse structured JSON output."""
+    request_body = {
+        "model": settings.OPENAI_MODEL,
+        "store": False,
+        "input": [
+            {"role": "system", "content": system_content},
+            {"role": "user", "content": user_content},
+        ],
+        "text": {
+            "format": {
+                "type": "json_schema",
+                "name": schema_name,
+                "strict": True,
+                "schema": schema,
+            }
+        },
+    }
+
+    request = Request(
+        "https://api.openai.com/v1/responses",
+        data=json.dumps(request_body).encode("utf-8"),
+        headers={
+            "Authorization": f"Bearer {settings.OPENAI_API_KEY}",
+            "Content-Type": "application/json",
+        },
+        method="POST",
+    )
+    with urlopen(request, timeout=REQUEST_TIMEOUT_SECONDS) as response:
+        response_payload = json.loads(response.read().decode("utf-8"))
+    return json.loads(extract_output_text(response_payload))
+
+
+def call_openai_intent(payload: AIRecommendationRequest, fallback_intent: dict) -> dict:
+    """Use AI to parse natural language into backend-enforced constraints."""
+    schema = {
+        "type": "object",
+        "additionalProperties": False,
+        "properties": {
+            "count": {"type": "integer", "minimum": 1, "maximum": MAX_RECOMMENDATION_LIMIT},
+            "duration_min_minutes": {"type": "integer", "minimum": 0, "maximum": 180},
+            "duration_max_minutes": {"type": "integer", "minimum": 0, "maximum": 180},
+            "goal": {
+                "type": "string",
+                "enum": ["", "stress", "sleep", "focus", "healing", "spiritual", "mindfulness"],
+            },
+            "level": {
+                "type": "string",
+                "enum": ["", "beginner", "intermediate", "advanced"],
+            },
+            "exclude_recent": {"type": "boolean"},
+            "notes": {"type": "string", "maxLength": 160},
+        },
+        "required": [
+            "count",
+            "duration_min_minutes",
+            "duration_max_minutes",
+            "goal",
+            "level",
+            "exclude_recent",
+            "notes",
+        ],
+    }
+    raw_intent = request_openai_json(
+        "meditation_recommendation_intent",
+        schema,
+        "You extract structured search intent for a meditation recommendation system.",
+        build_intent_prompt(payload),
+    )
+    return normalize_ai_intent(raw_intent, fallback_intent)
 
 
 def extract_output_text(response_payload: dict) -> str:
@@ -257,68 +521,43 @@ def call_openai_recommendations(
     payload: AIRecommendationRequest,
     candidates: list[Meditation],
     context: dict,
+    intent: dict,
 ) -> list[dict]:
     """Ask OpenAI to rank candidates and return raw recommendation objects."""
-    request_body = {
-        "model": settings.OPENAI_MODEL,
-        "store": False,
-        "input": [
-            {
-                "role": "system",
-                "content": (
-                    "You are a careful meditation recommendation ranker. "
-                    "Return JSON only and never provide medical advice."
-                ),
-            },
-            {"role": "user", "content": build_ai_prompt(payload, candidates, context)},
-        ],
-        "text": {
-            "format": {
-                "type": "json_schema",
-                "name": "meditation_recommendations",
-                "strict": True,
-                "schema": {
+    schema = {
+        "type": "object",
+        "additionalProperties": False,
+        "properties": {
+            "recommendations": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": clamp_limit(intent.get("count")),
+                "items": {
                     "type": "object",
                     "additionalProperties": False,
                     "properties": {
-                        "recommendations": {
-                            "type": "array",
-                            "minItems": 1,
-                            "maxItems": payload.limit,
-                            "items": {
-                                "type": "object",
-                                "additionalProperties": False,
-                                "properties": {
-                                    "meditation_id": {"type": "integer"},
-                                    "reason": {
-                                        "type": "string",
-                                        "minLength": 1,
-                                        "maxLength": 160,
-                                    },
-                                },
-                                "required": ["meditation_id", "reason"],
-                            },
-                        }
+                        "meditation_id": {"type": "integer"},
+                        "reason": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 160,
+                        },
                     },
-                    "required": ["recommendations"],
+                    "required": ["meditation_id", "reason"],
                 },
-            }
+            },
         },
+        "required": ["recommendations"],
     }
-
-    request = Request(
-        "https://api.openai.com/v1/responses",
-        data=json.dumps(request_body).encode("utf-8"),
-        headers={
-            "Authorization": f"Bearer {settings.OPENAI_API_KEY}",
-            "Content-Type": "application/json",
-        },
-        method="POST",
+    parsed = request_openai_json(
+        "meditation_recommendations",
+        schema,
+        (
+            "You are a careful meditation recommendation ranker. "
+            "Return JSON only and never provide medical advice."
+        ),
+        build_ai_prompt(payload, candidates, context, intent),
     )
-    with urlopen(request, timeout=REQUEST_TIMEOUT_SECONDS) as response:
-        response_payload = json.loads(response.read().decode("utf-8"))
-    output_text = extract_output_text(response_payload)
-    parsed = json.loads(output_text)
     return parsed.get("recommendations", [])
 
 
@@ -361,7 +600,7 @@ def recommend_meditations(
         Meditation.is_featured.desc(),
         Meditation.created_at.desc(),
         Meditation.id.desc(),
-    ).limit(MAX_CANDIDATES).all()
+    ).limit(MAX_CANDIDATE_POOL).all()
     if not meditations:
         return AIRecommendationResponse(
             items=[],
@@ -370,26 +609,43 @@ def recommend_meditations(
         )
 
     context = get_user_context(db, current_user, payload.device_id)
+    fallback_intent = parse_intent_locally(payload.query, payload.limit)
+    intent = fallback_intent
+    intent_source = "standard recommendations"
+    if settings.OPENAI_API_KEY:
+        try:
+            intent = call_openai_intent(payload, fallback_intent)
+            intent_source = "AI intent and ranking"
+        except (HTTPError, URLError, TimeoutError, json.JSONDecodeError, ValueError):
+            intent = fallback_intent
+            intent_source = "standard recommendations"
+
+    filtered_meditations = filter_candidates(meditations, intent, context)[:MAX_CANDIDATES]
     fallback_items = deterministic_recommendations(
-        meditations,
+        filtered_meditations,
         payload.query,
         context,
-        payload.limit,
+        intent,
     )
 
     if not settings.OPENAI_API_KEY:
         return AIRecommendationResponse(
             items=fallback_items,
             fallback=True,
-            message="AI recommendations are not configured yet.",
+            message="AI recommendations are not configured yet; using standard recommendations.",
         )
 
     try:
-        raw_items = call_openai_recommendations(payload, meditations, context)
+        raw_items = call_openai_recommendations(
+            payload,
+            filtered_meditations,
+            context,
+            intent,
+        )
         ai_items = validated_ai_items(
             raw_items,
-            {item.id: item for item in meditations},
-            payload.limit,
+            {item.id: item for item in filtered_meditations},
+            clamp_limit(intent.get("count")),
         )
     except (HTTPError, URLError, TimeoutError, json.JSONDecodeError, ValueError):
         return AIRecommendationResponse(
@@ -405,4 +661,4 @@ def recommend_meditations(
             message="Using standard recommendations while AI is unavailable.",
         )
 
-    return AIRecommendationResponse(items=ai_items)
+    return AIRecommendationResponse(items=ai_items, message=intent_source)
