@@ -20,6 +20,7 @@ import Account from "./pages/Account";
 import EmailVerificationBanner from "./components/EmailVerificationBanner";
 import ProtectedRoute from "./components/ProtectedRoute";
 import AuthenticatedRoute from "./components/AuthenticatedRoute";
+import Breathe from "./pages/Breathe";
 import PersistentPlayer from "./components/PersistentPlayer";
 import OnboardingModal from "./components/OnboardingModal";
 import { useAuth } from "./context/AuthContext";
@@ -62,6 +63,7 @@ export default function App() {
                 <a href="/#benefits">Meditate</a>
                 <a href="/#featured">Sleep</a>
                 <Link to="/explore">Explore</Link>
+                <Link to="/breathe">Breathe</Link>
                 <Link to="/programs">Programs</Link>
                 <Link to="/progress">Progress</Link>
                 <a href="/#benefits">About</a>
@@ -95,6 +97,7 @@ export default function App() {
 
           <Routes>
             <Route path="/" element={<Home />} />
+            <Route path="/breathe" element={<Breathe />} />
             <Route path="/explore" element={<Explore />} />
             <Route path="/programs" element={<Programs />} />
             <Route path="/programs/:programId" element={<ProgramDetail />} />
@@ -122,7 +125,7 @@ export default function App() {
                 <span className="brand__mark"><i /><i /><i /></span><span>still.</span>
               </Link>
               <p>Mindfulness for real life.</p>
-              <div><a href="/#benefits">Meditate</a><a href="/#featured">Sleep</a><Link to="/explore">Explore</Link><Link to="/programs">Programs</Link><Link to="/progress">Progress</Link></div>
+              <div><a href="/#benefits">Meditate</a><a href="/#featured">Sleep</a><Link to="/explore">Explore</Link><Link to="/breathe">Breathe</Link><Link to="/programs">Programs</Link><Link to="/progress">Progress</Link></div>
               <small>© 2026 Still Mindful, Inc.</small>
             </div>
           </footer>

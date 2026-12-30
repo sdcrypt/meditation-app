@@ -488,6 +488,7 @@ export function PlayerProvider({ children }) {
         playNextProgramMeditation,
         dismissNextPrompt: () => setNextPrompt(null),
         dismissCompletionCelebration: () => setCompletionCelebration(null),
+        pausePlayback: () => audioRef.current?.pause(),
         togglePlayback,
         seek,
         skip,
