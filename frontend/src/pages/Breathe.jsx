@@ -1,7 +1,15 @@
 import { useEffect, useRef, useState } from "react";
 import { usePlayer } from "../context/PlayerContext";
 import { cycleLength, getCue, makePhases, techniques } from "../utils/breathing";
+import { API_BASE_URL, DEVICE_ID } from "../config";
+import { csrfFetch } from "../utils/authFetch";
 import "./Breathe.css";
+
+function attemptId() {
+  // getRandomValues also works on local network HTTP previews.
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  return Array.from(bytes, value => value.toString(16).padStart(2, "0")).join("");
+}
 
 function clock(seconds) {
   return Math.floor(seconds / 60) + ":" + String(seconds % 60).padStart(2, "0");
@@ -14,6 +22,8 @@ function Practice({ technique, close }) {
   const [skip, setSkip] = useState(false);
   const [status, setStatus] = useState("ready");
   const [elapsed, setElapsed] = useState(0);
+  const attempt = useRef(null);
+  const [saving, setSaving] = useState("");
   const origin = useRef(0);
   const phases = makePhases(technique.pattern, skip);
   const total = cycleLength(phases) * cycles;
@@ -27,7 +37,37 @@ function Practice({ technique, close }) {
     return () => element.close();
   }, []);
 
-  function start(offset = 0) {
+  async function save(ms) {
+    const current = attempt.current;
+    if (!current) return;
+    const seconds = Math.min(total, Math.floor(ms / 1000));
+    const request = ++current.version;
+    current.seconds = seconds;
+    setSaving("saving");
+    try {
+      const response = await csrfFetch(API_BASE_URL + "/sessions/breathing", {
+        method: "PUT",
+        keepalive: true,
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          attempt: current.id, device_id: Number(DEVICE_ID), technique: technique.name,
+          cycles, skip_holds: skip, elapsed_sec: seconds,
+        }),
+      });
+      if (!response.ok) throw new Error("Save failed");
+      if (attempt.current === current && request === current.version) setSaving("saved");
+    } catch {
+      if (attempt.current === current && request === current.version) setSaving("failed");
+    }
+  }
+
+  function start(offset) {
+    if (offset == null) {
+      offset = 0;
+      if (running && !cue.done) save(performance.now() - origin.current);
+      attempt.current = { id: attemptId(), version: 0 };
+      save(0);
+    }
     pausePlayback();
     origin.current = performance.now() - offset;
     setElapsed(offset);
@@ -35,7 +75,9 @@ function Practice({ technique, close }) {
   }
 
   function pause() {
-    setElapsed(performance.now() - origin.current);
+    const ms = performance.now() - origin.current;
+    setElapsed(ms);
+    save(ms);
     setStatus("paused");
   }
 
@@ -45,6 +87,7 @@ function Practice({ technique, close }) {
     function tick() {
       const ms = performance.now() - origin.current;
       setElapsed(ms);
+      if (ms >= total * 1000 || ms >= (attempt.current.seconds + 10) * 1000) save(ms);
       if (ms < total * 1000) frame = requestAnimationFrame(tick);
     }
     function onVisibility() {
@@ -61,8 +104,22 @@ function Practice({ technique, close }) {
     };
   }, [running, cue.done, total]);
 
+  function finish() {
+    if (running && !cue.done) pause();
+    if (ready || cue.done || status === "stopped") close();
+    else setStatus("stopped");
+  }
+
+  const feedback = (
+    <div role="status">
+      {saving === "saving" && "Saving…"}
+      {saving === "saved" && elapsed >= 1000 && "Saved to Progress"}
+      {saving === "failed" && <>Couldn’t save practice. <button onClick={() => save(elapsed)}>Retry</button></>}
+    </div>
+  );
+
   return (
-    <dialog ref={dialog} className="practice" aria-labelledby="practice-name" onCancel={close}>
+    <dialog ref={dialog} className="practice" aria-labelledby="practice-name" onCancel={event => { event.preventDefault(); finish(); }}>
       <p className="eyebrow">Breathing practice</p>
       <h2 id="practice-name">{technique.name}</h2>
       {ready ? (
@@ -86,11 +143,11 @@ function Practice({ technique, close }) {
             <button className="button button--primary" onClick={() => start()}>Start practice</button>
           </div>
         </>
-      ) : cue.done ? (
+      ) : cue.done || status === "stopped" ? (
         <>
-          <h3 role="status">Practice complete</h3>
-          <p>{cycles} {cycles === 1 ? "cycle" : "cycles"} · {clock(total)}</p>
-          <p>This practice isn’t saved to Progress yet.</p>
+          <h3 role="status">{cue.done ? "Practice complete" : "Practice stopped"}</h3>
+          <p>{cue.completed} {cue.completed === 1 ? "cycle" : "cycles"} · {clock(Math.min(total, Math.floor(elapsed / 1000)))}</p>
+          {feedback}
           <div className="practice-actions">
             <button onClick={() => start()}>Repeat</button>
             <button className="button button--primary" onClick={close}>Done</button>
@@ -98,6 +155,7 @@ function Practice({ technique, close }) {
         </>
       ) : (
         <>
+          {!running && feedback}
           <div className="practice-orb">
             <div aria-hidden="true" style={{ transform: "scale(" + (0.64 + cue.expansion * 0.36) + ")" }} />
             <strong role="status">{running ? cue.phase.label : "Paused"}</strong>
@@ -109,7 +167,7 @@ function Practice({ technique, close }) {
             <button className="button button--primary" onClick={running ? pause : () => start(elapsed)}>
               {running ? "Pause" : "Resume"}
             </button>
-            <button onClick={close}>Stop</button>
+            <button onClick={finish}>Stop</button>
           </div>
         </>
       )}

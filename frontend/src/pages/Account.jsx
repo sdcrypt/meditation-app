@@ -372,7 +372,7 @@ export default function Account() {
           <article>
             <span>Completed</span>
             <strong>{dashboardLoading ? "…" : summary?.completed_sessions ?? 0}</strong>
-            <p>{summary?.total_sessions ?? 0} listening sessions</p>
+            <p>{summary?.total_sessions ?? 0} practice sessions</p>
           </article>
           <article>
             <span>Saved</span>
@@ -496,7 +496,7 @@ export default function Account() {
             <div className="account-section-heading">
               <div>
                 <p className="eyebrow">Recent practice</p>
-                <h2>Listening history</h2>
+                <h2>Practice history</h2>
               </div>
               <Link to="/progress">View all</Link>
             </div>
@@ -507,7 +507,7 @@ export default function Account() {
                 {history.map((item) => (
                   <Link
                     className="account-history-item"
-                    to={`/meditations/${item.meditation_id}`}
+                    to={item.practice_type === "breathing" ? "/breathe" : `/meditations/${item.meditation_id}`}
                     key={item.id}
                   >
                     <MeditationArtwork
@@ -520,15 +520,15 @@ export default function Account() {
                     <div>
                       <span>{item.category} · {formatListeningTime(item.seconds_listened)}</span>
                       <strong>{item.title}</strong>
-                      <small>{item.is_completed ? "Completed" : `${item.progress_percent}% played`}</small>
+                      <small>{item.is_completed ? "Completed" : `${item.progress_percent}% done`}</small>
                     </div>
                   </Link>
                 ))}
               </div>
             ) : (
               <div className="account-empty-mini">
-                <h3>No listening history yet.</h3>
-                <p>Play a meditation and your recent practice will appear here.</p>
+                <h3>No practice history yet.</h3>
+                <p>Meditations and breathing exercises will appear here.</p>
                 <Link to="/explore">Explore meditations</Link>
               </div>
             )}

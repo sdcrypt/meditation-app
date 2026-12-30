@@ -129,8 +129,8 @@ export default function Progress() {
             <section className="progress-metrics" aria-label="Practice summary">
               <article>
                 <span>All-time mindful minutes</span>
-                <strong>{summary.mindful_minutes}</strong>
-                <small>{summary.total_sessions} listening sessions</small>
+                <strong>{summary.mindful_seconds > 0 && summary.mindful_minutes === 0 ? "<1" : summary.mindful_minutes}</strong>
+                <small>{summary.total_sessions} practice sessions</small>
               </article>
               <article>
                 <span>Completed practices</span>
@@ -172,26 +172,26 @@ export default function Progress() {
                 })}
               </div>
               <p className="progress-week__note">
-                A day joins your streak after a completed meditation or 60 seconds of mindful listening.
+                A day joins your streak after a completed practice or 60 seconds of meditation and breathing combined.
               </p>
             </section>
 
             <section className="progress-history">
               <div className="progress-section-heading">
-                <div><p className="eyebrow">Your journey</p><h2>Listening history</h2></div>
+                <div><p className="eyebrow">Your journey</p><h2>Practice history</h2></div>
                 <span>{historyTotal} {historyTotal === 1 ? "session" : "sessions"}</span>
               </div>
 
               {history.length === 0 ? (
                 <div className="progress-empty">
                   <h2>Your first mindful moment is waiting.</h2>
-                  <p>Play any meditation for your listening history to begin.</p>
+                  <p>Start a meditation or breathing exercise to begin.</p>
                   <Link to="/explore">Explore meditations</Link>
                 </div>
               ) : (
                 <div className="history-list">
                   {history.map((item) => (
-                    <Link className="history-item" to={`/meditations/${item.meditation_id}`} key={item.id}>
+                    <Link className="history-item" to={item.practice_type === "breathing" ? "/breathe" : `/meditations/${item.meditation_id}`} key={item.id}>
                       <MeditationArtwork
                         meditation={{ id: item.meditation_id, title: item.title, artwork_url: item.artwork_url }}
                       />
@@ -200,10 +200,12 @@ export default function Progress() {
                           <div>
                             <span>{item.category}</span>
                             <h3>{item.title}</h3>
-                            <p>{item.teacher_name || "Still guide"}</p>
+                            <p>{item.practice_type === "breathing"
+                              ? `${item.completed_cycles} of ${item.cycles} cycles${item.skip_holds ? " · Holds skipped" : ""}`
+                              : item.teacher_name || "Still guide"}</p>
                           </div>
                           <span className={item.is_completed ? "is-complete" : "is-progress"}>
-                            {item.is_completed ? "Completed" : `${item.progress_percent}% played`}
+                            {item.is_completed ? "Completed" : `${item.progress_percent}% done`}
                           </span>
                         </div>
                         <div className="history-item__bottom">

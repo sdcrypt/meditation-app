@@ -102,7 +102,7 @@ export default function Explore() {
       signal: controller.signal,
     })
       .then((response) => response.ok ? response.json() : { items: [] })
-      .then((data) => setHistory(data.items ?? []))
+      .then((data) => setHistory((data.items ?? []).filter(item => item.meditation_id != null)))
       .catch((requestError) => {
         if (requestError.name !== "AbortError") setHistory([]);
       });

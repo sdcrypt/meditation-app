@@ -1,6 +1,18 @@
+from typing import Literal
+from uuid import UUID
 from datetime import date, datetime
 
 from pydantic import BaseModel, ConfigDict, Field
+
+
+class BreathingProgress(BaseModel):
+    attempt: UUID
+    device_id: int = Field(gt=0)
+    technique: Literal["Equal breathing", "Box breathing", "4-7-8 breathing",
+                       "Extended exhale", "Coherent breathing"]
+    cycles: int = Field(ge=1, le=20)
+    skip_holds: bool = False
+    elapsed_sec: int = Field(ge=0, le=380)
 
 
 class SessionStart(BaseModel):
@@ -63,7 +75,11 @@ class ProgressSummary(BaseModel):
 class SessionHistoryItem(BaseModel):
     """One row in the user's listening history."""
     id: int
-    meditation_id: int
+    meditation_id: int | None
+    practice_type: Literal["meditation", "breathing"] = "meditation"
+    cycles: int | None = None
+    completed_cycles: int | None = None
+    skip_holds: bool | None = None
     title: str
     category: str
     teacher_name: str

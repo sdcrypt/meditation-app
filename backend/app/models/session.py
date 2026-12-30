@@ -1,13 +1,16 @@
-from sqlalchemy import Column, DateTime, ForeignKey, Integer, text
+from sqlalchemy import Index, JSON, String, Column, DateTime, ForeignKey, Integer, text
 from sqlalchemy.sql import func
 from app.db.base import Base
 
 
 class MeditationSession(Base):
-    """One listening attempt for a meditation on a specific device."""
+    """One meditation or breathing attempt on a specific device."""
     __tablename__ = "meditation_sessions"
 
     id = Column(Integer, primary_key=True)
+    breathing_key = Column(String(36))
+    breathing = Column(JSON)
+    __table_args__ = (Index("uq_breathing_key", "breathing_key", unique=True),)
     meditation_id = Column(Integer, ForeignKey("meditations.id"))
     user_id = Column(
         Integer,

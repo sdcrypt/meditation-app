@@ -4,6 +4,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import or_
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 from sqlalchemy.sql import func
 
@@ -15,6 +16,7 @@ from app.models.program import Program, ProgramMeditation, UserProgram
 from app.models.session import MeditationSession, MeditationSessionActivity
 from app.models.user import User
 from app.schemas.session import (
+    BreathingProgress,
     DailyActivity,
     DeviceSyncRequest,
     DeviceSyncResponse,
@@ -57,7 +59,9 @@ def get_owned_session(
     current_user: User | None,
 ) -> MeditationSession:
     """Find a listening session that belongs to the user or device."""
-    query = db.query(MeditationSession).filter(MeditationSession.id == session_id)
+    query = db.query(MeditationSession).filter(
+        MeditationSession.id == session_id, MeditationSession.breathing_key.is_(None)
+    )
     if current_user is not None:
         query = query.filter(
             or_(
@@ -212,6 +216,56 @@ def calculate_streaks(qualifying_dates: set[date], today: date) -> tuple[int, in
         previous_date = activity_date
 
     return current_streak, longest_streak
+
+
+# Seconds per cycle with and without holds. Snapshot the duration for history.
+BREATH_LENGTHS = {
+    "Equal breathing": (8, 8),
+    "Box breathing": (16, 8),
+    "4-7-8 breathing": (19, 12),
+    "Extended exhale": (10, 10),
+    "Coherent breathing": (10, 10),
+}
+
+
+@router.put("/breathing")
+def save_breathing(
+    payload: BreathingProgress,
+    db: Session = Depends(get_db),
+    current_user: User | None = Depends(get_optional_user),
+):
+    """Persist cumulative active seconds. One attempt can be safely retried."""
+    key = str(payload.attempt)
+    owner = current_user.id if current_user else None
+    cycle = BREATH_LENGTHS[payload.technique][int(payload.skip_holds)]
+    duration = cycle * payload.cycles
+    if payload.elapsed_sec > duration:
+        raise HTTPException(status_code=422, detail="Practice exceeds planned duration")
+    details = dict(technique=payload.technique, cycles=payload.cycles,
+                   skip_holds=payload.skip_holds, cycle_sec=cycle)
+    db.execute(insert(MeditationSession).values(
+        breathing_key=key, breathing=details, device_id=payload.device_id, user_id=owner,
+    ).on_conflict_do_nothing(index_elements=["breathing_key"]))
+    # Serialize overlapping heartbeats before calculating the activity delta.
+    row = db.query(MeditationSession).filter(
+        MeditationSession.breathing_key == key,
+        MeditationSession.device_id == payload.device_id,
+    ).with_for_update().one_or_none()
+    if row is None or row.user_id not in (None, owner):
+        raise HTTPException(status_code=404, detail="Practice not found")
+    if row.breathing != details:
+        raise HTTPException(status_code=409, detail="Practice settings changed")
+    row.user_id = owner
+    if payload.elapsed_sec > row.seconds_listened:
+        apply_progress(db, row, SessionProgress(
+            device_id=payload.device_id, position_sec=payload.elapsed_sec,
+            seconds_listened=payload.elapsed_sec,
+        ), duration)
+        if payload.elapsed_sec == duration:
+            row.completed_at = func.now()
+    result = {"id": row.id, "elapsed_sec": row.seconds_listened}
+    db.commit()
+    return result
 
 
 @router.post("/start", response_model=SessionRead)
@@ -429,8 +483,8 @@ def session_history(
     db: Session = Depends(get_db),
     current_user: User | None = Depends(get_optional_user),
 ):
-    """Return recent listening sessions."""
-    base_query = db.query(MeditationSession, Meditation).join(
+    """Return both practice types in a single chronological feed."""
+    base_query = db.query(MeditationSession, Meditation).outerjoin(
         Meditation,
         Meditation.id == MeditationSession.meditation_id,
     )
@@ -441,7 +495,10 @@ def session_history(
             MeditationSession.user_id.is_(None),
             MeditationSession.device_id == device_id,
         )
-    base_query = base_query.filter(MeditationSession.seconds_listened > 0)
+    base_query = base_query.filter(
+        MeditationSession.seconds_listened > 0,
+        or_(Meditation.id.isnot(None), MeditationSession.breathing_key.isnot(None)),
+    )
     total = base_query.count()
     rows = base_query.order_by(
         func.coalesce(
@@ -459,23 +516,29 @@ def session_history(
             or meditation_session.completed_at
             or meditation_session.started_at
         )
+        breath = meditation_session.breathing
+        duration = breath["cycles"] * breath["cycle_sec"] if breath else meditation.duration_sec
         progress_percent = min(
             100,
             round(
                 meditation_session.last_position_sec
-                / max(meditation.duration_sec, 1)
+                / max(duration, 1)
                 * 100
             ),
         )
         items.append(
             SessionHistoryItem(
                 id=meditation_session.id,
-                meditation_id=meditation.id,
-                title=meditation.title,
-                category=meditation.category,
-                teacher_name=meditation.teacher_name,
-                artwork_url=meditation.artwork_url,
-                meditation_duration_sec=meditation.duration_sec,
+                meditation_id=meditation_session.meditation_id,
+                practice_type="breathing" if breath else "meditation",
+                cycles=breath["cycles"] if breath else None,
+                completed_cycles=meditation_session.seconds_listened // breath["cycle_sec"] if breath else None,
+                skip_holds=breath["skip_holds"] if breath else None,
+                title=breath["technique"] if breath else meditation.title,
+                category="Breathing" if breath else meditation.category,
+                teacher_name="" if breath else meditation.teacher_name,
+                artwork_url=None if breath else meditation.artwork_url,
+                meditation_duration_sec=duration,
                 seconds_listened=meditation_session.seconds_listened,
                 last_position_sec=meditation_session.last_position_sec,
                 progress_percent=progress_percent,
