@@ -1,4 +1,5 @@
 from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -88,3 +89,17 @@ class UserPreferenceRead(UserPreferenceBase):
     updated_at: datetime
 
     model_config = ConfigDict(from_attributes=True)
+
+
+class BreathingSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    technique: Literal["Equal breathing", "Box breathing", "4-7-8 breathing",
+                       "Extended exhale", "Coherent breathing"] | None
+    minutes: Literal[1, 2, 3, 5, 10, 15, 20, 30, 45, 60]
+    enabled: bool
+    style: Literal["bowl", "bamboo", "synth"]
+    volume: int = Field(ge=0, le=100)
+    scene: Literal["", "rain", "forest", "ocean"]
+    level: int = Field(ge=0, le=100)
+    skip: bool

@@ -36,3 +36,11 @@ class UserPreference(Base):
         server_default=func.now(),
         onupdate=func.now(),
     )
+
+
+class BreathingPreference(Base):
+    """Separate from onboarding so a sound choice never completes onboarding."""
+    __tablename__ = "breathing_preferences"
+
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    settings = Column(JSON, nullable=False)

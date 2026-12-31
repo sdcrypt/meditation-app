@@ -106,3 +106,12 @@ body:has(.practice[open]) { overflow: hidden; }
   border-bottom: 1px solid #ffffff26;
 }
 .practice-ambient select { margin: 0; }
+.breathing-grid .breathing-last {
+  margin: 0 0 2px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--forest);
+  color: var(--cream);
+  font-size: 13px;
+}
+.practice-reset { color: var(--mint); text-decoration: underline; text-underline-offset: 4px; font-size: 14px; }

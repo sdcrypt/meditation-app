@@ -5,6 +5,9 @@ import { API_BASE_URL, DEVICE_ID } from "../config";
 import { csrfFetch } from "../utils/authFetch";
 import { createCuePlayer, cueStyles } from "../utils/breathingAudio";
 import { createAmbience, soundscapes } from "../utils/ambience";
+import { useAuth } from "../context/AuthContext";
+import { defaults, durations } from "../utils/breathingPreferences";
+import { useBreathingSettings } from "./useBreathingSettings";
 import "./Breathe.css";
 
 function attemptId() {
@@ -18,22 +21,17 @@ function clock(seconds) {
   return Math.floor(seconds / 60) + ":" + String(seconds % 60).padStart(2, "0");
 }
 
-function Practice({ technique, close }) {
+function Practice({ technique, close, settings, update, notice }) {
+  const { minutes, scene, level, style, enabled, volume } = settings;
+  const skip = technique.name === "4-7-8 breathing" && settings.skip;
   const [ambient] = useState(createAmbience);
-  const [scene, setScene] = useState("");
-  const [level, setLevel] = useState(35);
   const [sampling, setSampling] = useState(false);
   const [ambientError, setAmbientError] = useState(false);
   const [audio] = useState(createCuePlayer);
-  const [style, setStyle] = useState("bowl");
-  const [enabled, setEnabled] = useState(false);
-  const [volume, setVolume] = useState(40);
   const [previewing, setPreviewing] = useState(false);
   const [audioError, setAudioError] = useState(false);
   const dialog = useRef(null);
   const { pausePlayback } = usePlayer();
-  const [minutes, setMinutes] = useState(5);
-  const [skip, setSkip] = useState(false);
   const [status, setStatus] = useState("ready");
   const [elapsed, setElapsed] = useState(0);
   const attempt = useRef(null);
@@ -87,12 +85,11 @@ function Practice({ technique, close }) {
       () => {
         setPreviewing(false);
         setAudioError(true);
-        setEnabled(false);
       }, selected, preview);
   }
 
   function toggleSound(checked) {
-    setEnabled(checked);
+    update({ enabled: checked });
     if (!checked) {
       audio.stop();
       setPreviewing(false);
@@ -128,6 +125,7 @@ function Practice({ technique, close }) {
   function start(offset) {
     if (offset == null) {
       offset = 0;
+      if (settings.technique !== technique.name) update({ technique: technique.name });
       if (running && !cue.done) save(performance.now() - origin.current);
       attempt.current = { id: attemptId(), version: 0 };
       save(0);
@@ -186,7 +184,7 @@ function Practice({ technique, close }) {
         <label>Nature
           <select value={scene} onChange={e => {
             const next = e.target.value;
-            setScene(next);
+            update({ scene: next });
             setAmbientError(false);
             if (running || sampling) playScene(next, running ? performance.now() - origin.current : 0);
             if (!next) setSampling(false);
@@ -202,7 +200,7 @@ function Practice({ technique, close }) {
             <input type="range" aria-label="Nature volume" value={level}
               onChange={e => {
                 const value = Number(e.target.value);
-                setLevel(value);
+                update({ level: value });
                 ambient.setVolume(value);
               }} />
             {level}%
@@ -228,7 +226,7 @@ function Practice({ technique, close }) {
         <label>Style
           <select value={style} onChange={e => {
             const next = e.target.value;
-            setStyle(next);
+            update({ style: next });
             if (previewing) playAudio(0, true, next);
             else if (running) playAudio(performance.now() - origin.current, false, next);
           }}>
@@ -243,7 +241,7 @@ function Practice({ technique, close }) {
           <input type="range" aria-label="Cue volume" min="0" max="100" value={volume}
             onChange={e => {
               const value = Number(e.target.value);
-              setVolume(value);
+              update({ volume: value });
               audio.setVolume(value);
             }} />
           {volume}%
@@ -260,6 +258,7 @@ function Practice({ technique, close }) {
           }
         }}>{previewing ? "Stop preview" : "Preview cues"}</button>
       )}
+      {notice && <small role="status">{notice}</small>}
       {audioError && <small role="status">Sound unavailable. You can continue with visual cues.</small>}
     </div>
   );
@@ -283,11 +282,11 @@ function Practice({ technique, close }) {
             {phases.map(p => <span key={p.index}>{p.label}<strong>{p.seconds}s</strong></span>)}
           </div>
           {technique.name === "4-7-8 breathing" && (
-            <label><input type="checkbox" checked={skip} onChange={e => { audio.stop(); setPreviewing(false); setSkip(e.target.checked); }} /> Skip holds</label>
+            <label><input type="checkbox" checked={skip} onChange={e => { audio.stop(); setPreviewing(false); update({ skip: e.target.checked }); }} /> Skip holds</label>
           )}
           <div className="practice-actions">
-            <label>Duration <select value={minutes} onChange={e => setMinutes(Number(e.target.value))}>
-              {[1, 2, 3, 5, 10, 15, 20, 30, 45, 60].map(n => (
+            <label>Duration <select value={minutes} onChange={e => update({ minutes: Number(e.target.value) })}>
+              {durations.map(n => (
                 <option key={n} value={n}>{n === 60 ? "1 hour" : n + " min"}</option>
               ))}
             </select></label>
@@ -296,6 +295,15 @@ function Practice({ technique, close }) {
           {enabled && <small>{style === "synth"
             ? "Inhale on the rising tone and exhale on the falling tone. A chime marks each hold."
             : "Inhale on the higher strike and exhale on the lower one. A quieter tap marks a hold. Two strikes end the practice."}</small>}
+          <p><button className="practice-reset" onClick={() => {
+            audio.stop();
+            ambient.stop();
+            setSampling(false);
+            setPreviewing(false);
+            setAmbientError(false);
+            setAudioError(false);
+            update(defaults);
+          }}>Restore breathing defaults</button></p>
           <p>Follow a comfortable pace. Stop and breathe normally if you feel uncomfortable.</p>
           <div className="practice-actions">
             <button onClick={close}>Back</button>
@@ -336,27 +344,39 @@ function Practice({ technique, close }) {
 }
 
 export default function Breathe() {
+  const { user, isLoading } = useAuth();
+  if (isLoading) return <main className="breathe site-shell" role="status">Loading practice settings…</main>;
+  return <Library key={user?.id ?? "guest"} userId={user?.id} />;
+}
+
+function Library({ userId }) {
+  const { settings, update, notice, loading } = useBreathingSettings(userId);
   const [selected, setSelected] = useState(null);
   return (
     <main className="breathe site-shell">
       <p className="eyebrow">Guided breathing</p>
       <h1>Find your rhythm</h1>
-      <p>Choose a pattern, choose a duration and follow the circle.</p>
+      <p>Choose a pattern and duration, then follow the circle.</p>
+      {loading && <p role="status">Loading practice settings…</p>}
+      {notice && <p role="status">{notice}</p>}
       <div className="breathing-grid">
         {techniques.map(({ name, pattern, description }, i) => (
-          <button key={name} onClick={() => setSelected(techniques[i])} aria-haspopup="dialog">
+          <button key={name} disabled={loading} onClick={() => setSelected(techniques[i])} aria-haspopup="dialog">
             <svg viewBox="-50 -50 100 100" aria-hidden="true">
               {Array.from({ length: 6 + i * 2 }, (_, j) => (
                 <ellipse key={j} rx="22" ry="42" transform={"rotate(" + j * 180 / (6 + i * 2) + ")"} />
               ))}
             </svg>
             <strong>{name}</strong>
+            {settings.technique === name && (
+              <span className="breathing-last">Last used</span>
+            )}
             <span>{description}</span>
             <small>{pattern.filter(Boolean).join(" · ")} seconds <b aria-hidden="true">→</b></small>
           </button>
         ))}
       </div>
-      {selected && <Practice technique={selected} close={() => setSelected(null)} />}
+      {selected && <Practice settings={settings} update={update} notice={notice} technique={selected} close={() => setSelected(null)} />}
     </main>
   );
 }
