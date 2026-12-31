@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { usePlayer } from "../context/PlayerContext";
-import { cycleLength, getCue, makePhases, techniques } from "../utils/breathing";
+import { getCue, makePhases, techniques, timedPhases } from "../utils/breathing";
 import { API_BASE_URL, DEVICE_ID } from "../config";
 import { csrfFetch } from "../utils/authFetch";
 import { createCuePlayer, cueStyles } from "../utils/breathingAudio";
@@ -14,6 +14,7 @@ function attemptId() {
 }
 
 function clock(seconds) {
+  if (seconds === 3600) return "1:00:00";
   return Math.floor(seconds / 60) + ":" + String(seconds % 60).padStart(2, "0");
 }
 
@@ -31,7 +32,7 @@ function Practice({ technique, close }) {
   const [audioError, setAudioError] = useState(false);
   const dialog = useRef(null);
   const { pausePlayback } = usePlayer();
-  const [cycles, setCycles] = useState(5);
+  const [minutes, setMinutes] = useState(5);
   const [skip, setSkip] = useState(false);
   const [status, setStatus] = useState("ready");
   const [elapsed, setElapsed] = useState(0);
@@ -39,8 +40,8 @@ function Practice({ technique, close }) {
   const [saving, setSaving] = useState("");
   const origin = useRef(0);
   const phases = makePhases(technique.pattern, skip);
-  const total = cycleLength(phases) * cycles;
-  const cue = getCue(phases, cycles, elapsed);
+  const total = minutes * 60;
+  const cue = getCue(phases, total, elapsed);
   const ready = status === "ready";
   const running = status === "running";
 
@@ -80,8 +81,8 @@ function Practice({ technique, close }) {
     setAudioError(false);
     setPreviewing(preview);
     // Preview one shortened cycle without starting a tracked practice.
-    const pattern = preview ? phases.map(p => ({ ...p, seconds: 1 })) : phases;
-    audio.play(pattern, preview ? 1 : cycles, offset, volume,
+    const pattern = preview ? phases.map(p => ({ ...p, seconds: 1 })) : timedPhases(phases, total);
+    audio.play(pattern, 1, offset, volume,
       () => setPreviewing(false),
       () => {
         setPreviewing(false);
@@ -114,7 +115,7 @@ function Practice({ technique, close }) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           attempt: current.id, device_id: Number(DEVICE_ID), technique: technique.name,
-          cycles, skip_holds: skip, elapsed_sec: seconds,
+          duration_sec: total, skip_holds: skip, elapsed_sec: seconds,
         }),
       });
       if (!response.ok) throw new Error("Save failed");
@@ -281,14 +282,15 @@ function Practice({ technique, close }) {
           <div className="practice-pattern">
             {phases.map(p => <span key={p.index}>{p.label}<strong>{p.seconds}s</strong></span>)}
           </div>
-          {technique.pattern[1] > 0 && (
+          {technique.name === "4-7-8 breathing" && (
             <label><input type="checkbox" checked={skip} onChange={e => { audio.stop(); setPreviewing(false); setSkip(e.target.checked); }} /> Skip holds</label>
           )}
           <div className="practice-actions">
-            <label>Cycles <select value={cycles} onChange={e => setCycles(Number(e.target.value))}>
-              {[1, 3, 5, 10, 15, 20].map(n => <option key={n}>{n}</option>)}
+            <label>Duration <select value={minutes} onChange={e => setMinutes(Number(e.target.value))}>
+              {[1, 2, 3, 5, 10, 15, 20, 30, 45, 60].map(n => (
+                <option key={n} value={n}>{n === 60 ? "1 hour" : n + " min"}</option>
+              ))}
             </select></label>
-            <span>{clock(total)} total</span>
           </div>
           {controls}
           {enabled && <small>{style === "synth"
@@ -303,7 +305,7 @@ function Practice({ technique, close }) {
       ) : cue.done || status === "stopped" ? (
         <>
           <h3 role="status">{cue.done ? "Practice complete" : "Practice stopped"}</h3>
-          <p>{cue.completed} {cue.completed === 1 ? "cycle" : "cycles"} · {clock(Math.min(total, Math.floor(elapsed / 1000)))}</p>
+          <p>Practice time · {clock(Math.min(total, Math.floor(elapsed / 1000)))}</p>
           {feedback}
           <div className="practice-actions">
             <button onClick={() => start()}>Repeat</button>
@@ -318,7 +320,7 @@ function Practice({ technique, close }) {
             <strong role="status">{running ? cue.phase.label : "Paused"}</strong>
             <span>{cue.remaining}</span>
           </div>
-          <p>Cycle {cue.completed + 1} of {cycles} · {clock(total - Math.floor(elapsed / 1000))} left</p>
+          <p>{clock(total - Math.floor(elapsed / 1000))} left</p>
           <div className="practice-actions">
             <button onClick={() => start()}>Restart</button>
             <button className="button button--primary" onClick={running ? pause : () => start(elapsed)}>
@@ -339,7 +341,7 @@ export default function Breathe() {
     <main className="breathe site-shell">
       <p className="eyebrow">Guided breathing</p>
       <h1>Find your rhythm</h1>
-      <p>Choose a pattern, set your cycles and follow the circle.</p>
+      <p>Choose a pattern, choose a duration and follow the circle.</p>
       <div className="breathing-grid">
         {techniques.map(({ name, pattern, description }, i) => (
           <button key={name} onClick={() => setSelected(techniques[i])} aria-haspopup="dialog">

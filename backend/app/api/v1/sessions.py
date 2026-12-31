@@ -238,11 +238,17 @@ def save_breathing(
     key = str(payload.attempt)
     owner = current_user.id if current_user else None
     cycle = BREATH_LENGTHS[payload.technique][int(payload.skip_holds)]
-    duration = cycle * payload.cycles
+    if (payload.duration_sec is None) == (payload.cycles is None):
+        raise HTTPException(status_code=422, detail="Choose duration or cycles")
+    if payload.duration_sec and payload.skip_holds and payload.technique != "4-7-8 breathing":
+        raise HTTPException(status_code=422, detail="This pattern has fixed phases")
+    duration = payload.duration_sec or cycle * payload.cycles
     if payload.elapsed_sec > duration:
         raise HTTPException(status_code=422, detail="Practice exceeds planned duration")
     details = dict(technique=payload.technique, cycles=payload.cycles,
                    skip_holds=payload.skip_holds, cycle_sec=cycle)
+    if payload.duration_sec:
+        details["duration_sec"] = duration
     db.execute(insert(MeditationSession).values(
         breathing_key=key, breathing=details, device_id=payload.device_id, user_id=owner,
     ).on_conflict_do_nothing(index_elements=["breathing_key"]))
@@ -517,7 +523,10 @@ def session_history(
             or meditation_session.started_at
         )
         breath = meditation_session.breathing
-        duration = breath["cycles"] * breath["cycle_sec"] if breath else meditation.duration_sec
+        if breath:
+            duration = breath.get("duration_sec") or breath["cycles"] * breath["cycle_sec"]
+        else:
+            duration = meditation.duration_sec
         progress_percent = min(
             100,
             round(
@@ -531,7 +540,7 @@ def session_history(
                 id=meditation_session.id,
                 meditation_id=meditation_session.meditation_id,
                 practice_type="breathing" if breath else "meditation",
-                cycles=breath["cycles"] if breath else None,
+                cycles=breath.get("cycles") if breath else None,
                 completed_cycles=meditation_session.seconds_listened // breath["cycle_sec"] if breath else None,
                 skip_holds=breath["skip_holds"] if breath else None,
                 title=breath["technique"] if breath else meditation.title,

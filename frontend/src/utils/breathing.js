@@ -17,10 +17,11 @@ export function cycleLength(phases) {
 }
 
 // Derive every cue from the same clock, even when a frame arrives late.
-export function getCue(phases, cycles, elapsedMs) {
+export function getCue(phases, totalSeconds, elapsedMs) {
   const length = cycleLength(phases) * 1000;
   const completed = Math.floor(elapsedMs / length);
-  if (completed >= cycles) return { done: true, completed: cycles };
+  const left = totalSeconds * 1000 - elapsedMs;
+  if (left <= 0) return { done: true, completed: Math.floor(totalSeconds * 1000 / length) };
 
   let offset = elapsedMs % length;
   for (const phase of phases) {
@@ -30,10 +31,23 @@ export function getCue(phases, cycles, elapsedMs) {
       return {
         completed,
         phase,
-        remaining: Math.ceil((duration - offset) / 1000),
+        remaining: Math.ceil(Math.min(left, duration - offset) / 1000),
         expansion: [fraction, 1, 1 - fraction, 0][phase.index],
       };
     }
     offset -= duration;
   }
+}
+
+// Build the audio timeline once per playback, clipping only the final phase.
+export function timedPhases(phases, totalSeconds) {
+  const timeline = [];
+  let left = totalSeconds;
+  while (left > 0) {
+    const phase = phases[timeline.length % phases.length];
+    const seconds = Math.min(phase.seconds, left);
+    timeline.push({ ...phase, seconds });
+    left -= seconds;
+  }
+  return timeline;
 }

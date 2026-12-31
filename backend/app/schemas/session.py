@@ -10,9 +10,10 @@ class BreathingProgress(BaseModel):
     device_id: int = Field(gt=0)
     technique: Literal["Equal breathing", "Box breathing", "4-7-8 breathing",
                        "Extended exhale", "Coherent breathing"]
-    cycles: int = Field(ge=1, le=20)
+    cycles: int | None = Field(default=None, ge=1, le=20)  # Legacy clients
+    duration_sec: int | None = Field(default=None, ge=60, le=3600, multiple_of=60)
     skip_holds: bool = False
-    elapsed_sec: int = Field(ge=0, le=380)
+    elapsed_sec: int = Field(ge=0, le=3600)
 
 
 class SessionStart(BaseModel):

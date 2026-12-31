@@ -201,7 +201,7 @@ export default function Progress() {
                             <span>{item.category}</span>
                             <h3>{item.title}</h3>
                             <p>{item.practice_type === "breathing"
-                              ? `${item.completed_cycles} of ${item.cycles} cycles${item.skip_holds ? " · Holds skipped" : ""}`
+                              ? `${formatListeningTime(item.meditation_duration_sec)} practice${item.skip_holds ? " · Holds skipped" : ""}`
                               : item.teacher_name || "Still guide"}</p>
                           </div>
                           <span className={item.is_completed ? "is-complete" : "is-progress"}>

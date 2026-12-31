@@ -64,3 +64,31 @@ class PracticeTests(unittest.TestCase):
         self.assertEqual(history.total, 2)
         self.assertEqual(history.items[0].completed_cycles, 1)
         self.assertEqual(history.items[1].title, "Calm")
+
+    def test_timed_box_practice_and_history(self):
+        from sqlalchemy.schema import CreateTable
+        ddl = str(CreateTable(Meditation.__table__).compile(self.db.bind))
+        self.db.connection().exec_driver_sql(ddl.replace("::json", ""))
+
+        for duration in (900, 1200, 3600):
+            key = uuid4()
+            for elapsed in (0, duration - 1, duration, duration):
+                api.save_breathing(BreathingProgress(
+                    attempt=key, device_id=42, technique="Box breathing",
+                    duration_sec=duration, elapsed_sec=elapsed,
+                ), self.db, None)
+            item = api.session_history(42, 1, 0, self.db, None).items[0]
+            self.assertTrue(item.is_completed)
+            self.assertEqual(item.meditation_duration_sec, duration)
+            self.assertEqual(item.completed_cycles, duration // 16)
+            self.assertEqual(item.progress_percent, 100)
+        summary = api.progress_summary(42, "UTC", self.db, None)
+        self.assertEqual(summary.mindful_seconds, 5700)
+        self.assertEqual(summary.completed_sessions, 3)
+
+    def test_timed_box_always_has_holds(self):
+        with self.assertRaises(HTTPException):
+            api.save_breathing(BreathingProgress(
+                attempt=self.key, device_id=42, technique="Box breathing",
+                duration_sec=900, skip_holds=True, elapsed_sec=0,
+            ), self.db, None)
