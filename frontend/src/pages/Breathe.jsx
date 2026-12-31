@@ -320,7 +320,7 @@ function Practice({ technique, close }) {
             <strong role="status">{running ? cue.phase.label : "Paused"}</strong>
             <span>{cue.remaining}</span>
           </div>
-          <p>{clock(total - Math.floor(elapsed / 1000))} left</p>
+          <p>{clock(total - Math.floor(elapsed / 1000))}</p>
           <div className="practice-actions">
             <button onClick={() => start()}>Restart</button>
             <button className="button button--primary" onClick={running ? pause : () => start(elapsed)}>
