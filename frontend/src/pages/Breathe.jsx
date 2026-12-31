@@ -3,7 +3,7 @@ import { usePlayer } from "../context/PlayerContext";
 import { cycleLength, getCue, makePhases, techniques } from "../utils/breathing";
 import { API_BASE_URL, DEVICE_ID } from "../config";
 import { csrfFetch } from "../utils/authFetch";
-import { createCuePlayer } from "../utils/breathingAudio";
+import { createCuePlayer, cueStyles } from "../utils/breathingAudio";
 import { createAmbience, soundscapes } from "../utils/ambience";
 import "./Breathe.css";
 
@@ -24,6 +24,7 @@ function Practice({ technique, close }) {
   const [sampling, setSampling] = useState(false);
   const [ambientError, setAmbientError] = useState(false);
   const [audio] = useState(createCuePlayer);
+  const [style, setStyle] = useState("bowl");
   const [enabled, setEnabled] = useState(false);
   const [volume, setVolume] = useState(40);
   const [previewing, setPreviewing] = useState(false);
@@ -75,7 +76,7 @@ function Practice({ technique, close }) {
     });
   }
 
-  function playAudio(offset, preview = false) {
+  function playAudio(offset, preview = false, selected = style) {
     setAudioError(false);
     setPreviewing(preview);
     // Preview one shortened cycle without starting a tracked practice.
@@ -86,7 +87,7 @@ function Practice({ technique, close }) {
         setPreviewing(false);
         setAudioError(true);
         setEnabled(false);
-      });
+      }, selected, preview);
   }
 
   function toggleSound(checked) {
@@ -223,6 +224,20 @@ function Practice({ technique, close }) {
         {" "}Sound cues
       </label>
       {enabled && (
+        <label>Style
+          <select value={style} onChange={e => {
+            const next = e.target.value;
+            setStyle(next);
+            if (previewing) playAudio(0, true, next);
+            else if (running) playAudio(performance.now() - origin.current, false, next);
+          }}>
+            {Object.entries(cueStyles).map(([key, label]) =>
+              <option key={key} value={key}>{label}</option>
+            )}
+          </select>
+        </label>
+      )}
+      {enabled && (
         <label>
           <input type="range" aria-label="Cue volume" min="0" max="100" value={volume}
             onChange={e => {
@@ -276,7 +291,9 @@ function Practice({ technique, close }) {
             <span>{clock(total)} total</span>
           </div>
           {controls}
-          {enabled && <small>A short rising tone signals inhale, a falling tone signals exhale. A short chime marks each hold.</small>}
+          {enabled && <small>{style === "synth"
+            ? "Inhale on the rising tone and exhale on the falling tone. A chime marks each hold."
+            : "Inhale on the higher strike and exhale on the lower one. A quieter tap marks a hold. Two strikes end the practice."}</small>}
           <p>Follow a comfortable pace. Stop and breathe normally if you feel uncomfortable.</p>
           <div className="practice-actions">
             <button onClick={close}>Back</button>

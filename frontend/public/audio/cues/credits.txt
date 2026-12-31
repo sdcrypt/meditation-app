@@ -1,0 +1,15 @@
+Both cue samples are released under CC0 1.0.
+https://creativecommons.org/publicdomain/zero/1.0/
+
+bowl.wav
+Tibetan Singing Bowl (Struck) by Truthiswithin
+https://freesound.org/people/Truthiswithin/sounds/193022/
+8 cm Tibetan singing bowl struck with wood.
+
+bamboo.wav
+Bamboo hit by michorvath
+https://freesound.org/people/michorvath/sounds/386888/
+Small bamboo stick tapping a table.
+
+Still uses trimmed, filtered, level-adjusted mono excerpts of the high-quality
+Freesound MP3 previews. Playback speed and fades vary by breathing phase.

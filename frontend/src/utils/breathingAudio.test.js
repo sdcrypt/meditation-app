@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { makePhases, techniques } from "./breathing.js";
-import { createCuePlayer, scheduleCues } from "./breathingAudio.js";
+import { createCuePlayer, scheduleCues, scheduleSamples } from "./breathingAudio.js";
 
 const box = makePhases(techniques[1].pattern);
 
@@ -94,4 +94,59 @@ test("stop cancels pending playback and an unavailable context reports failure",
     if (previous === undefined) delete globalThis.AudioContext;
     else globalThis.AudioContext = previous;
   }
+});
+
+class SampleContext extends RecordingContext {
+  createBufferSource() {
+    const source = this.createOscillator();
+    source.playbackRate = {};
+    return source;
+  }
+  async resume() {}
+  async close() { this.state = "closed"; }
+  async decodeAudioData() { return { duration: 3.2 }; }
+}
+
+test("recordings use distinct pitch, bounded tails and a double finish", () => {
+  for (const duration of [0.22, 3.2]) {
+    const ctx = new SampleContext();
+    const last = scheduleSamples(ctx, ctx.createGain(), box, 1, 0, { duration });
+    assert.deepEqual(ctx.tones.map(t => t.startAt), [10, 14, 18, 22, 26, 26.55]);
+    assert.ok(ctx.tones[0].playbackRate.value > ctx.tones[2].playbackRate.value);
+    assert.ok(ctx.tones[1].endAt <= 14.5);
+    assert.equal(last, ctx.tones.at(-1));
+  }
+});
+
+test("resume skips earlier strikes and respects skipped holds", () => {
+  const ctx = new SampleContext();
+  const phases = makePhases(techniques[1].pattern, true);
+  scheduleSamples(ctx, ctx.createGain(), phases, 1, 3000, { duration: 0.22 });
+  assert.deepEqual(ctx.tones.map(t => t.startAt), [11, 15, 15.55]);
+});
+
+test("late bowl response cannot interrupt a new bamboo preview", async t => {
+  const original = globalThis.AudioContext;
+  const contexts = [];
+  globalThis.AudioContext = class extends SampleContext {
+    constructor() { super(); contexts.push(this); }
+  };
+  t.after(() => {
+    if (original) globalThis.AudioContext = original;
+    else delete globalThis.AudioContext;
+  });
+  let resolveBowl;
+  t.mock.method(globalThis, "fetch", url => url.endsWith("bowl.wav")
+    ? new Promise(resolve => { resolveBowl = resolve; })
+    : Promise.resolve(new Response("bamboo")));
+  const player = createCuePlayer();
+  const play = style => player.play(box, 1, 0, 40, () => {}, assert.fail, style, true);
+  const first = play("bowl");
+  await Promise.resolve();
+  await play("bamboo");
+  resolveBowl(new Response("bowl"));
+  await first;
+  assert.equal(contexts[0].tones.length, 0);
+  assert.equal(contexts[1].tones.length, 6);
+  player.stop();
 });
