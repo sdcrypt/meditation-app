@@ -4,6 +4,7 @@ import { cycleLength, getCue, makePhases, techniques } from "../utils/breathing"
 import { API_BASE_URL, DEVICE_ID } from "../config";
 import { csrfFetch } from "../utils/authFetch";
 import { createCuePlayer } from "../utils/breathingAudio";
+import { createAmbience, soundscapes } from "../utils/ambience";
 import "./Breathe.css";
 
 function attemptId() {
@@ -17,6 +18,11 @@ function clock(seconds) {
 }
 
 function Practice({ technique, close }) {
+  const [ambient] = useState(createAmbience);
+  const [scene, setScene] = useState("");
+  const [level, setLevel] = useState(35);
+  const [sampling, setSampling] = useState(false);
+  const [ambientError, setAmbientError] = useState(false);
   const [audio] = useState(createCuePlayer);
   const [enabled, setEnabled] = useState(false);
   const [volume, setVolume] = useState(40);
@@ -42,6 +48,8 @@ function Practice({ technique, close }) {
     element.showModal();
     function stopHiddenAudio() {
       if (document.hidden) {
+        ambient.stop();
+        setSampling(false);
         audio.stop();
         setPreviewing(false);
       }
@@ -50,9 +58,22 @@ function Practice({ technique, close }) {
     return () => {
       document.removeEventListener("visibilitychange", stopHiddenAudio);
       audio.stop();
+      ambient.dispose();
       element.close();
     };
-  }, [audio]);
+  }, [audio, ambient]);
+
+  useEffect(() => {
+    if (cue.done) ambient.stop(1.5);
+  }, [cue.done, ambient]);
+
+  function playScene(name, offset) {
+    setAmbientError(false);
+    ambient.play(name, level, offset, () => {
+      setSampling(false);
+      setAmbientError(true);
+    });
+  }
 
   function playAudio(offset, preview = false) {
     setAudioError(false);
@@ -111,6 +132,8 @@ function Practice({ technique, close }) {
     }
     pausePlayback();
     origin.current = performance.now() - offset;
+    setSampling(false);
+    playScene(scene, offset);
     if (enabled) playAudio(offset);
     else audio.stop();
     setElapsed(offset);
@@ -118,6 +141,7 @@ function Practice({ technique, close }) {
   }
 
   function pause() {
+    ambient.stop();
     audio.stop();
     const ms = performance.now() - origin.current;
     setElapsed(ms);
@@ -156,6 +180,44 @@ function Practice({ technique, close }) {
 
   const controls = (
     <div className="practice-sound">
+      <div className="practice-ambient">
+        <label>Nature
+          <select value={scene} onChange={e => {
+            const next = e.target.value;
+            setScene(next);
+            setAmbientError(false);
+            if (running || sampling) playScene(next, running ? performance.now() - origin.current : 0);
+            if (!next) setSampling(false);
+          }}>
+            <option value="">Off</option>
+            {Object.entries(soundscapes).map(([key, label]) =>
+              <option key={key} value={key}>{label}</option>
+            )}
+          </select>
+        </label>
+        {scene && (
+          <label>
+            <input type="range" aria-label="Nature volume" value={level}
+              onChange={e => {
+                const value = Number(e.target.value);
+                setLevel(value);
+                ambient.setVolume(value);
+              }} />
+            {level}%
+          </label>
+        )}
+        {ready && scene && (
+          <button onClick={() => {
+            if (sampling) ambient.stop();
+            else {
+              pausePlayback();
+              playScene(scene, 0);
+            }
+            setSampling(!sampling);
+          }}>{sampling ? "Stop nature preview" : "Preview nature"}</button>
+        )}
+        {ambientError && <small role="status">Nature audio unavailable. Choose another sound or continue in silence.</small>}
+      </div>
       <label>
         <input type="checkbox" checked={enabled} onChange={e => toggleSound(e.target.checked)} />
         {" "}Sound cues
@@ -214,7 +276,7 @@ function Practice({ technique, close }) {
             <span>{clock(total)} total</span>
           </div>
           {controls}
-          {enabled && <small>Inhale as the tone rises, exhale as it falls. A short chime marks each hold.</small>}
+          {enabled && <small>A short rising tone signals inhale, a falling tone signals exhale. A short chime marks each hold.</small>}
           <p>Follow a comfortable pace. Stop and breathe normally if you feel uncomfortable.</p>
           <div className="practice-actions">
             <button onClick={close}>Back</button>

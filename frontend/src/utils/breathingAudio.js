@@ -27,7 +27,7 @@ export function scheduleCues(context, output, phases, cycles, elapsedMs) {
     if (from === to) {
       envelope.gain.exponentialRampToValueAtTime(0.0001, endAt);
     } else {
-      envelope.gain.setValueAtTime(peak, endAt - Math.min(0.25, remaining / 3));
+      envelope.gain.setValueAtTime(peak, endAt - remaining * 0.6);
       envelope.gain.linearRampToValueAtTime(0, endAt);
     }
     oscillator.start(startAt);
@@ -37,15 +37,15 @@ export function scheduleCues(context, output, phases, cycles, elapsedMs) {
 
   for (let cycle = 0; cycle < cycles; cycle++) {
     for (const { label, seconds } of phases) {
-      if (label === "Inhale") tone(220, 330, seconds, 0.1);
-      if (label === "Exhale") tone(330, 220, seconds, 0.1);
-      if (label === "Hold") tone(495, 495, Math.min(seconds, 0.85), 0.09);
+      if (label === "Inhale") tone(290, 340, Math.min(seconds, 1.2), 0.048);
+      if (label === "Exhale") tone(290, 235, Math.min(seconds, 1.4), 0.048);
+      if (label === "Hold") tone(495, 495, Math.min(seconds, 0.85), 0.04);
       cursor += seconds;
     }
   }
   // Two simultaneous frequencies give the final bell a fuller sound.
-  tone(886, 886, 1.1, 0.035);
-  return tone(440, 440, 2, 0.12);
+  tone(886, 886, 1.1, 0.012);
+  return tone(440, 440, 2, 0.055);
 }
 
 export function createCuePlayer() {

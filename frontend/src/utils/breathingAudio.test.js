@@ -39,7 +39,7 @@ test("box breathing schedules rising, hold, falling and hold cues before one fin
   const ctx = new RecordingContext();
   const bell = scheduleCues(ctx, ctx.createGain(), box, 2, 0);
   assert.deepEqual(ctx.tones.map(t => t.startAt), [10,14,18,22,26,30,34,38,42,42]);
-  assert.equal(ctx.tones[0].endAt, 14);
+  assert.equal(ctx.tones[0].endAt, 11.2);
   assert.ok(ctx.tones[0].from < ctx.tones[0].to);
   assert.ok(ctx.tones[1].endAt < 15);
   assert.ok(ctx.tones[2].from > ctx.tones[2].to);
@@ -49,8 +49,8 @@ test("box breathing schedules rising, hold, falling and hold cues before one fin
 test("resume at the midpoint of an exhale and skip elapsed hold sounds", () => {
   const ctx = new RecordingContext();
   scheduleCues(ctx, ctx.createGain(), box, 1, 10000);
-  assert.deepEqual(ctx.tones[0].from, 275);
-  assert.equal(ctx.tones[0].endAt, 12);
+  assert.equal(ctx.tones[0].startAt, 12);
+  assert.equal(ctx.tones[0].from, 495);
   const hold = new RecordingContext();
   scheduleCues(hold, hold.createGain(), box, 1, 6000);
   assert.equal(hold.tones[0].startAt, 12);
