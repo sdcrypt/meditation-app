@@ -79,3 +79,19 @@ body:has(.practice[open]) { overflow: hidden; }
 @media (prefers-reduced-motion: reduce) {
   .practice-orb div { transform: none !important; }
 }
+.practice-sound {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 4px 16px;
+  margin: 18px 0 8px;
+  padding: 8px 12px;
+  border-radius: 16px;
+  background: #ffffff0d;
+  font-size: 14px;
+  accent-color: #f3d3c0;
+}
+.practice-sound label { display: flex; align-items: center; gap: 8px; min-height: 40px; }
+.practice-sound input[type="range"] { width: 96px; }
+.practice-sound button { color: #f3d3c0; text-decoration: underline; text-underline-offset: 4px; }

@@ -3,6 +3,7 @@ import { usePlayer } from "../context/PlayerContext";
 import { cycleLength, getCue, makePhases, techniques } from "../utils/breathing";
 import { API_BASE_URL, DEVICE_ID } from "../config";
 import { csrfFetch } from "../utils/authFetch";
+import { createCuePlayer } from "../utils/breathingAudio";
 import "./Breathe.css";
 
 function attemptId() {
@@ -16,6 +17,11 @@ function clock(seconds) {
 }
 
 function Practice({ technique, close }) {
+  const [audio] = useState(createCuePlayer);
+  const [enabled, setEnabled] = useState(false);
+  const [volume, setVolume] = useState(40);
+  const [previewing, setPreviewing] = useState(false);
+  const [audioError, setAudioError] = useState(false);
   const dialog = useRef(null);
   const { pausePlayback } = usePlayer();
   const [cycles, setCycles] = useState(5);
@@ -34,8 +40,43 @@ function Practice({ technique, close }) {
   useEffect(() => {
     const element = dialog.current;
     element.showModal();
-    return () => element.close();
-  }, []);
+    function stopHiddenAudio() {
+      if (document.hidden) {
+        audio.stop();
+        setPreviewing(false);
+      }
+    }
+    document.addEventListener("visibilitychange", stopHiddenAudio);
+    return () => {
+      document.removeEventListener("visibilitychange", stopHiddenAudio);
+      audio.stop();
+      element.close();
+    };
+  }, [audio]);
+
+  function playAudio(offset, preview = false) {
+    setAudioError(false);
+    setPreviewing(preview);
+    // Preview one shortened cycle without starting a tracked practice.
+    const pattern = preview ? phases.map(p => ({ ...p, seconds: 1 })) : phases;
+    audio.play(pattern, preview ? 1 : cycles, offset, volume,
+      () => setPreviewing(false),
+      () => {
+        setPreviewing(false);
+        setAudioError(true);
+        setEnabled(false);
+      });
+  }
+
+  function toggleSound(checked) {
+    setEnabled(checked);
+    if (!checked) {
+      audio.stop();
+      setPreviewing(false);
+    } else if (running) {
+      playAudio(performance.now() - origin.current);
+    }
+  }
 
   async function save(ms) {
     const current = attempt.current;
@@ -70,11 +111,14 @@ function Practice({ technique, close }) {
     }
     pausePlayback();
     origin.current = performance.now() - offset;
+    if (enabled) playAudio(offset);
+    else audio.stop();
     setElapsed(offset);
     setStatus("running");
   }
 
   function pause() {
+    audio.stop();
     const ms = performance.now() - origin.current;
     setElapsed(ms);
     save(ms);
@@ -110,6 +154,38 @@ function Practice({ technique, close }) {
     else setStatus("stopped");
   }
 
+  const controls = (
+    <div className="practice-sound">
+      <label>
+        <input type="checkbox" checked={enabled} onChange={e => toggleSound(e.target.checked)} />
+        {" "}Sound cues
+      </label>
+      {enabled && (
+        <label>
+          <input type="range" aria-label="Cue volume" min="0" max="100" value={volume}
+            onChange={e => {
+              const value = Number(e.target.value);
+              setVolume(value);
+              audio.setVolume(value);
+            }} />
+          {volume}%
+        </label>
+      )}
+      {ready && enabled && (
+        <button onClick={() => {
+          if (previewing) {
+            audio.stop();
+            setPreviewing(false);
+          } else {
+            pausePlayback();
+            playAudio(0, true);
+          }
+        }}>{previewing ? "Stop preview" : "Preview cues"}</button>
+      )}
+      {audioError && <small role="status">Sound unavailable. You can continue with visual cues.</small>}
+    </div>
+  );
+
   const feedback = (
     <div role="status">
       {saving === "saving" && "Saving…"}
@@ -129,7 +205,7 @@ function Practice({ technique, close }) {
             {phases.map(p => <span key={p.index}>{p.label}<strong>{p.seconds}s</strong></span>)}
           </div>
           {technique.pattern[1] > 0 && (
-            <label><input type="checkbox" checked={skip} onChange={e => setSkip(e.target.checked)} /> Skip holds</label>
+            <label><input type="checkbox" checked={skip} onChange={e => { audio.stop(); setPreviewing(false); setSkip(e.target.checked); }} /> Skip holds</label>
           )}
           <div className="practice-actions">
             <label>Cycles <select value={cycles} onChange={e => setCycles(Number(e.target.value))}>
@@ -137,6 +213,8 @@ function Practice({ technique, close }) {
             </select></label>
             <span>{clock(total)} total</span>
           </div>
+          {controls}
+          {enabled && <small>Inhale as the tone rises, exhale as it falls. A short chime marks each hold.</small>}
           <p>Follow a comfortable pace. Stop and breathe normally if you feel uncomfortable.</p>
           <div className="practice-actions">
             <button onClick={close}>Back</button>
@@ -169,6 +247,7 @@ function Practice({ technique, close }) {
             </button>
             <button onClick={finish}>Stop</button>
           </div>
+          {controls}
         </>
       )}
     </dialog>
